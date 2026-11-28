@@ -233,9 +233,10 @@
 
             <!-- Instruksi Briefing Supervisor -->
             <div class="px-5 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2 shrink-0">
-                <div class="flex items-center gap-2 text-xs font-extrabold text-amber-900">
+                <div class="flex items-center gap-2 text-xs text-amber-900">
                     <span>📢</span>
-                    <span>Briefing Supervisor: <span class="text-rose-700">Fokus Promo jadikan senjata dan cek data lock</span></span>
+                    <span class="italic font-medium">Tertib greeter, berikan senyum sapa hangat kepada customer</span>
+                    <span class="font-bold text-rose-700">• Promo Berjalan Jadikan Senjata</span>
                 </div>
             </div>
 
@@ -2127,10 +2128,6 @@
                 <div>
                     <h1 class="text-2xl md:text-3xl font-black text-slate-950 tracking-tight">VolleyBall Great Elite Kotwis</h1>
                     <p class="text-sm text-slate-500 mt-0.5 font-medium" id="current-date"></p>
-                <div id="device-live-status-pill" class="inline-flex items-center gap-2 text-[11px] font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 mt-2">
-                    <span id="device-live-dot" class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                    <span id="device-live-text">Live Sync Aktif • v2026.11.29.3</span>
-                </div>
                 </div>
                 <div class="flex flex-wrap gap-2.5">
                     <button onclick="openPromoPortalModal()" class="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2.5 rounded-xl font-semibold shadow-sm transition text-sm flex items-center gap-2">
@@ -2164,59 +2161,14 @@
                 <div class="flex items-center gap-2.5">
                     <span class="text-xl shrink-0">📢</span>
                     <div>
-                        <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-100">Instruksi Briefing Supervisor</div>
-                        <div class="text-xs sm:text-sm font-black tracking-wide">Fokus Promo jadikan senjata dan cek data lock</div>
+                        <div class="text-xs font-semibold italic text-amber-100">Tertib greeter, berikan senyum sapa hangat kepada customer</div>
+                        <div class="text-xs sm:text-sm font-bold tracking-wide">Promo Berjalan Jadikan Senjata</div>
                     </div>
                 </div>
-                <button onclick="openPromoPortalModal(); switchPromoTab('datalock');" class="bg-white text-rose-700 hover:bg-rose-50 text-xs font-extrabold px-3.5 py-1.5 rounded-xl shrink-0 transition shadow-2xs">
-                    🔒 Cek Data Lock
+                <button onclick="openPromoPortalModal(); switchPromoTab('mekanisme');" class="bg-white text-rose-700 hover:bg-rose-50 text-xs font-bold px-3.5 py-1.5 rounded-xl shrink-0 transition shadow-2xs">
+                    🎁 Mekanisme Promo
                 </button>
             </div>
-
-            <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
-                <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-                    <div>
-                        <p class="text-xs text-slate-500 font-bold uppercase tracking-wider">SMT Hadir (Total)</p>
-                        <h3 class="text-3xl font-black text-blue-600 mt-1" id="stat-present">0</h3>
-                    </div>
-                    <div class="bg-blue-50 p-3.5 rounded-xl text-blue-600 text-xl font-bold">👥</div>
-                </div>
-                <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-                    <div>
-                        <p class="text-xs text-slate-500 font-bold uppercase tracking-wider">SMT Off / Tidak Hadir</p>
-                        <h3 class="text-3xl font-black text-rose-600 mt-1" id="stat-off">54</h3>
-                    </div>
-                    <div class="bg-rose-50 p-3.5 rounded-xl text-rose-600 text-xl font-bold">🏠</div>
-                </div>
-                <div class="bg-white p-5 rounded-2xl border border-emerald-200/80 shadow-xs flex items-center justify-between">
-                    <div>
-                        <p class="text-xs text-emerald-700 font-bold uppercase tracking-wider">Closing Transaksi</p>
-                        <h3 class="text-xl sm:text-2xl font-black text-emerald-600 mt-1" id="kpi-closing-transaksi">Rp 0 (0x)</h3>
-                    </div>
-                    <div class="bg-emerald-50 p-3.5 rounded-xl text-emerald-600 text-xl font-bold">💰</div>
-                </div>
-                <div class="bg-white p-5 rounded-2xl border border-indigo-200/80 shadow-xs flex items-center justify-between">
-                    <div>
-                        <p class="text-xs text-indigo-700 font-bold uppercase tracking-wider">Conversion Rate</p>
-                        <h3 class="text-xl sm:text-2xl font-black text-indigo-600 mt-1" id="kpi-conversion-rate">0.0% (0/0)</h3>
-                    </div>
-                    <div class="bg-indigo-50 p-3.5 rounded-xl text-indigo-600 text-xl font-bold">📈</div>
-                </div>
-                <div class="bg-white p-5 rounded-2xl border border-amber-200/80 shadow-xs flex items-center justify-between">
-                    <div>
-                        <p class="text-xs text-amber-700 font-bold uppercase tracking-wider">Potensi Pending</p>
-                        <h3 class="text-xl sm:text-2xl font-black text-amber-600 mt-1" id="kpi-potensi-pending">Rp 0 (0x)</h3>
-                    </div>
-                    <div class="bg-amber-50 p-3.5 rounded-xl text-amber-600 text-xl font-bold">⏳</div>
-                </div>
-                <div class="bg-white p-5 rounded-2xl border border-purple-200/80 shadow-xs flex items-center justify-between">
-                    <div>
-                        <p class="text-xs text-purple-700 font-bold uppercase tracking-wider">Rata-Rata Durasi Buddy</p>
-                        <h3 class="text-xl sm:text-2xl font-black text-purple-600 mt-1 font-mono" id="kpi-avg-duration">00:00</h3>
-                    </div>
-                    <div class="bg-purple-50 p-3.5 rounded-xl text-purple-600 text-xl font-bold">⏱️</div>
-                </div>
-            </section>
 
             <section class="mb-8 bg-white border border-slate-200/80 rounded-2xl p-5 md:p-6 shadow-xs">
                 <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-5 gap-3 border-b border-slate-100 pb-4">
@@ -2282,6 +2234,51 @@
                     <div id="queue-display" class="space-y-1.5 text-sm text-slate-600">
                         <span class="text-slate-400 italic">Tidak ada antrean</span>
                     </div>
+                </div>
+            </section>            
+
+            <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-6">
+                <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+                    <div>
+                        <p class="text-xs text-slate-500 font-bold uppercase tracking-wider">SMT Hadir (Total)</p>
+                        <h3 class="text-3xl font-black text-blue-600 mt-1" id="stat-present">0</h3>
+                    </div>
+                    <div class="bg-blue-50 p-3.5 rounded-xl text-blue-600 text-xl font-bold">👥</div>
+                </div>
+                <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+                    <div>
+                        <p class="text-xs text-slate-500 font-bold uppercase tracking-wider">SMT Off / Tidak Hadir</p>
+                        <h3 class="text-3xl font-black text-rose-600 mt-1" id="stat-off">54</h3>
+                    </div>
+                    <div class="bg-rose-50 p-3.5 rounded-xl text-rose-600 text-xl font-bold">🏠</div>
+                </div>
+                <div class="bg-white p-5 rounded-2xl border border-emerald-200/80 shadow-xs flex items-center justify-between">
+                    <div>
+                        <p class="text-xs text-emerald-700 font-bold uppercase tracking-wider">Closing Transaksi</p>
+                        <h3 class="text-xl sm:text-2xl font-black text-emerald-600 mt-1" id="kpi-closing-transaksi">Rp 0 (0x)</h3>
+                    </div>
+                    <div class="bg-emerald-50 p-3.5 rounded-xl text-emerald-600 text-xl font-bold">💰</div>
+                </div>
+                <div class="bg-white p-5 rounded-2xl border border-indigo-200/80 shadow-xs flex items-center justify-between">
+                    <div>
+                        <p class="text-xs text-indigo-700 font-bold uppercase tracking-wider">Conversion Rate</p>
+                        <h3 class="text-xl sm:text-2xl font-black text-indigo-600 mt-1" id="kpi-conversion-rate">0.0% (0/0)</h3>
+                    </div>
+                    <div class="bg-indigo-50 p-3.5 rounded-xl text-indigo-600 text-xl font-bold">📈</div>
+                </div>
+                <div class="bg-white p-5 rounded-2xl border border-amber-200/80 shadow-xs flex items-center justify-between">
+                    <div>
+                        <p class="text-xs text-amber-700 font-bold uppercase tracking-wider">Potensi Pending</p>
+                        <h3 class="text-xl sm:text-2xl font-black text-amber-600 mt-1" id="kpi-potensi-pending">Rp 0 (0x)</h3>
+                    </div>
+                    <div class="bg-amber-50 p-3.5 rounded-xl text-amber-600 text-xl font-bold">⏳</div>
+                </div>
+                <div class="bg-white p-5 rounded-2xl border border-purple-200/80 shadow-xs flex items-center justify-between">
+                    <div>
+                        <p class="text-xs text-purple-700 font-bold uppercase tracking-wider">Rata-Rata Durasi Buddy</p>
+                        <h3 class="text-xl sm:text-2xl font-black text-purple-600 mt-1 font-mono" id="kpi-avg-duration">00:00</h3>
+                    </div>
+                    <div class="bg-purple-50 p-3.5 rounded-xl text-purple-600 text-xl font-bold">⏱️</div>
                 </div>
             </section>
         </div>
