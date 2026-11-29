@@ -235,8 +235,8 @@
             <div class="px-5 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2 shrink-0">
                 <div class="flex items-center gap-2 text-xs text-amber-900">
                     <span>📢</span>
-                    <span class="italic font-medium">Tertib greeter, berikan senyum sapa hangat kepada customer</span>
-                    <span class="font-bold text-rose-700">• Promo Berjalan Jadikan Senjata</span>
+                    <span id="briefing-greeter-modal-text" class="italic font-medium">Tertib greeter, berikan senyum sapa hangat kepada customer</span>
+                    <span id="briefing-promo-modal-text" class="font-bold text-rose-700">• Promo Berjalan Jadikan Senjata</span>
                 </div>
             </div>
 
@@ -593,7 +593,7 @@
 
     <script>
     // --- VERSI APLIKASI & PENGAMAN ANTI-STALE OVERWRITE (70+ DEVICE GUARD) ---
-    const APP_VERSION = '2026.11.29.3';
+    const APP_VERSION = '2026.11.29.4';
     const actionLockMap = {};
     let isFirebaseConnected = true;
     let syncingStateCount = 0;
@@ -616,6 +616,10 @@
     let hasReceivedInitialFirebaseSnapshot = false;
     let lastKnownServerTimestamp = 0;
     let isRunningPreActionRefresh = false;
+    let lastPageHiddenAt = 0;
+    let lastPageResumeAt = Date.now();
+    let isSyncStabilizingAfterResume = false;
+    const STALE_RESUME_COOLDOWN_MS = 2000;
     let firebaseServerTimeOffsetMs = 0;
     let hasReceivedServerTimeOffset = false;
     const DEVICE_CLIENT_ID = 'dev_' + Math.random().toString(36).substring(2, 10) + '_' + Date.now();
@@ -775,10 +779,23 @@
         idleMinutes = 0;
     }
 
-    // --- VISIBILITYCHANGE LISTENER: PAKSA TARIK DATA & CEK VERSI TERBARU SAAT LAYAR HP MENYALA ---
+    // --- VISIBILITYCHANGE LISTENER: PAKSA TARIK DATA, BERI JEDA SINKRONISASI, & CEK VERSI TERBARU SAAT LAYAR HP MENYALA ---
     document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") {
+            lastPageHiddenAt = Date.now();
+            return;
+        }
         if (document.visibilityState === "visible") {
+            const nowMs = Date.now();
+            const wasHiddenMs = lastPageHiddenAt > 0 ? (nowMs - lastPageHiddenAt) : 0;
+            lastPageResumeAt = nowMs;
             resetTabActivityTimer();
+
+            if (wasHiddenMs >= 10000) {
+                isSyncStabilizingAfterResume = true;
+                updateDeviceLiveStatusPill();
+            }
+
             if (db && typeof db.goOnline === 'function') {
                 try { db.goOnline(); } catch (e) {}
             }
@@ -798,20 +815,30 @@
                     if (forceHardReloadIfOutdated(vSnap.val())) return;
                     return db.ref('appState').once('value').then((snapshot) => {
                         applyRemoteSnapshotToLocal(snapshot.val());
-                        updateDeviceLiveStatusPill();
+                        setTimeout(() => {
+                            isSyncStabilizingAfterResume = false;
+                            updateDeviceLiveStatusPill();
+                        }, 1200);
                     });
-                }).catch(() => {});
+                }).catch(() => {
+                    setTimeout(() => {
+                        isSyncStabilizingAfterResume = false;
+                        updateDeviceLiveStatusPill();
+                    }, 1200);
+                });
+            } else {
+                isSyncStabilizingAfterResume = false;
             }
             try {
                 sanitizeStateForTime();
                 updateDisplay();
                 updateActiveBuddyButtonBadge();
-                    updateDeviceLiveStatusPill();
+                updateDeviceLiveStatusPill();
             } catch (e) {}
         }
     });
 
-    // --- PRE-ACTION LIVE REFRESH: MUNCULKAN "PLEASE WAIT", SEGARKAN DATA TERBARU, LALU JALANKAN AKSI ---
+    // --- PRE-ACTION LIVE REFRESH: MUNCULKAN "PLEASE WAIT", BERI JEDA SINKRONISASI PERANGKAT TERTINGGAL, SEGARKAN DATA, LALU JALANKAN AKSI ---
     function runWithLiveRefresh(actionCallback) {
         if (isRunningPreActionRefresh) return;
         if (!isFirebaseConnected) {
@@ -827,50 +854,66 @@
         resetTabActivityTimer();
         showPleaseWaitOverlay();
 
+        const elapsedSinceResume = Date.now() - lastPageResumeAt;
+        const requiredPauseMs = (isSyncStabilizingAfterResume || elapsedSinceResume < STALE_RESUME_COOLDOWN_MS)
+            ? Math.max(900, STALE_RESUME_COOLDOWN_MS - elapsedSinceResume)
+            : 450;
+
         let finished = false;
         const safetyTimer = setTimeout(() => {
             if (!finished) {
                 finished = true;
+                isSyncStabilizingAfterResume = false;
                 hidePleaseWaitOverlay();
                 isRunningPreActionRefresh = false;
                 showCustomAlert("Koneksi Lambat", "Waktu tunggu penyegaran data habis. Silakan periksa jaringan lalu coba lagi.");
             }
-        }, 9000);
+        }, 10000);
 
         if (db && typeof db.goOnline === 'function') {
             try { db.goOnline(); } catch (e) {}
         }
 
-        db.ref('systemCommand/appVersion').once('value').then((vSnap) => {
+        setTimeout(() => {
             if (finished) return;
-            if (forceHardReloadIfOutdated(vSnap.val())) {
-                finished = true;
-                clearTimeout(safetyTimer);
-                return;
-            }
-            return db.ref('appState').once('value').then((snapshot) => {
+            db.ref('systemCommand/appVersion').once('value').then((vSnap) => {
+                if (finished) return;
+                if (forceHardReloadIfOutdated(vSnap.val())) {
+                    finished = true;
+                    clearTimeout(safetyTimer);
+                    return;
+                }
+                return db.ref('appState').once('value').then((snapshot) => {
+                    if (finished) return;
+                    applyRemoteSnapshotToLocal(snapshot.val());
+                    // Beri jeda singkat setelah snapshot diterapkan agar tampilan ter-render stabil sebelum aksi dieksekusi
+                    setTimeout(() => {
+                        if (finished) return;
+                        finished = true;
+                        clearTimeout(safetyTimer);
+                        isSyncStabilizingAfterResume = false;
+                        updateDeviceLiveStatusPill();
+                        try {
+                            if (typeof actionCallback === 'function') {
+                                actionCallback();
+                            }
+                        } finally {
+                            hidePleaseWaitOverlay();
+                            isRunningPreActionRefresh = false;
+                        }
+                    }, 350);
+                });
+            }).catch((err) => {
                 if (finished) return;
                 finished = true;
                 clearTimeout(safetyTimer);
-                applyRemoteSnapshotToLocal(snapshot.val());
-                try {
-                    if (typeof actionCallback === 'function') {
-                        actionCallback();
-                    }
-                } finally {
-                    hidePleaseWaitOverlay();
-                    isRunningPreActionRefresh = false;
-                }
+                isSyncStabilizingAfterResume = false;
+                console.error("Gagal menyegarkan data sebelum aksi:", err);
+                hidePleaseWaitOverlay();
+                isRunningPreActionRefresh = false;
+                showCustomAlert("Gangguan Koneksi", "Gagal menyegarkan data terbaru dari server. Silakan periksa jaringan lalu coba lagi.");
             });
-        }).catch((err) => {
-            if (finished) return;
-            finished = true;
-            clearTimeout(safetyTimer);
-            console.error("Gagal menyegarkan data sebelum aksi:", err);
-            hidePleaseWaitOverlay();
-            isRunningPreActionRefresh = false;
-            showCustomAlert("Gangguan Koneksi", "Gagal menyegarkan data terbaru dari server. Silakan periksa jaringan lalu coba lagi.");
-        });
+        }, requiredPauseMs);
     }
 
     function ensureFreshTabBeforeAction() {
@@ -878,8 +921,8 @@
             showCustomAlert("Koneksi Terputus", "Perangkat sedang offline / sinkronisasi tertunda. Periksa jaringan Wi-Fi atau data Anda sebelum melakukan aksi.");
             return false;
         }
-        if (getIsSyncingState()) {
-            showCustomAlert("Sedang Sinkronisasi", "Sistem sedang menyinkronkan data dari perangkat lain. Silakan coba 1 detik lagi.");
+        if (getIsSyncingState() || isSyncStabilizingAfterResume) {
+            showCustomAlert("Menyinkronkan Tampilan", "Sistem sedang menyelaraskan posisi petugas terbaru. Silakan tunggu 1-2 detik lalu coba lagi.");
             return false;
         }
         resetTabActivityTimer();
@@ -951,7 +994,8 @@
     db.ref('systemPins').on('value', (snap) => {
         customSystemPins = (snap && snap.val() && typeof snap.val() === 'object') ? snap.val() : {};
         if (typeof renderSystemPinsStatusUI === 'function') {
-            renderSystemPinsStatusUI();
+            if (typeof populateAdminBriefingInputs === "function") populateAdminBriefingInputs();
+        renderSystemPinsStatusUI();
         }
     });
 
@@ -1108,11 +1152,6 @@
     db.ref('deletedEmployees').on('value', (snap) => {
         mergeCustomEmployeesFromFirebase(undefined, snap ? snap.val() : null);
     });
-
-    function getMaxTitik1Slots() {
-        return isWeekendToday() ? 3 : 2;
-    }
-
     let activeQueue = []; 
     let pausedQueue = []; 
     let currentSpots = [Array(getMaxTitik1Slots()).fill(null), [null, null], [null, null]]; 
@@ -1135,6 +1174,7 @@
     let pendingStaffAction = null;
     let skipSpotIndex = null;
     let skipStaffIndexInSpot = null;
+    let skipTargetNik = null;
     let globalTimerInterval = null;
     let activityLogs = [];
 
@@ -1986,6 +2026,28 @@
                         </div>
                     </div>
 
+                    <!-- KONTROL TULISAN BRIEFING GREETER & PROMO BERJALAN -->
+                    <div class="bg-amber-50/90 border border-amber-300 p-4 rounded-xl space-y-3">
+                        <div>
+                            <h5 class="font-bold text-amber-950 text-sm">📢 Edit Tulisan Briefing "Tertib Greeter" & "Promo Berjalan"</h5>
+                            <p class="text-xs text-amber-800">Ubah langsung teks briefing yang tampil di banner utama dan modal promo. Tersinkronisasi real-time ke seluruh perangkat.</p>
+                        </div>
+                        <div class="space-y-2.5">
+                            <div>
+                                <label for="admin-briefing-greeter-input" class="block text-[11px] font-bold text-slate-700 mb-1">Teks Briefing Greeter ("Tertib greeter..."):</label>
+                                <input type="text" id="admin-briefing-greeter-input" placeholder="Tertib greeter, berikan senyum sapa hangat kepada customer" class="border border-slate-300 rounded-xl px-3.5 py-2 w-full text-xs font-semibold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            </div>
+                            <div>
+                                <label for="admin-briefing-promo-input" class="block text-[11px] font-bold text-slate-700 mb-1">Teks Briefing Promo ("Promo Berjalan..."):</label>
+                                <input type="text" id="admin-briefing-promo-input" placeholder="Promo Berjalan Jadikan Senjata" class="border border-slate-300 rounded-xl px-3.5 py-2 w-full text-xs font-semibold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                                <button type="button" onclick="saveAdminBriefingTexts()" class="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition shadow-xs">💾 Simpan & Sinkronkan Tulisan</button>
+                                <button type="button" onclick="resetAdminBriefingTextsToDefault()" class="bg-slate-600 hover:bg-slate-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition shadow-xs">🔄 Kembalikan Tulisan Default</button>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- KONTROL BARU: PENGHAPUSAN NODE FIREBASE APPSTATE -->
                     <div class="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-3">
                         <h5 class="font-bold text-slate-900 text-sm">🔥 Pengelolaan & Hapus Node Firebase (appState)</h5>
@@ -2158,8 +2220,8 @@
                 <div class="flex items-center gap-2.5">
                     <span class="text-xl shrink-0">📢</span>
                     <div>
-                        <div class="text-xs font-semibold italic text-amber-100">Tertib greeter, berikan senyum sapa hangat kepada customer</div>
-                        <div class="text-xs sm:text-sm font-bold tracking-wide">Promo Berjalan Jadikan Senjata</div>
+                        <div id="briefing-greeter-banner-text" class="text-xs font-semibold italic text-amber-100">Tertib greeter, berikan senyum sapa hangat kepada customer</div>
+                        <div id="briefing-promo-banner-text" class="text-xs sm:text-sm font-bold tracking-wide">Promo Berjalan Jadikan Senjata</div>
                     </div>
                 </div>
                 <button onclick="openPromoPortalModal(); switchPromoTab('mekanisme');" class="bg-white text-rose-700 hover:bg-rose-50 text-xs font-bold px-3.5 py-1.5 rounded-xl shrink-0 transition shadow-2xs">
@@ -2901,7 +2963,7 @@
         const modal = document.getElementById('queue-touch-guard-modal');
 
         if (descEl) {
-            descEl.textContent = `Petugas antrean: ${staffName} (NIK: ${staff.nik}). Klik "OK" untuk konfirmasi lanjutan atau "Tutup" untuk membatalkan.`;
+            descEl.textContent = `Petugas antrean: ${staffName}. Klik "OK" untuk konfirmasi lanjutan atau "Tutup" untuk membatalkan.`;
         }
 
         let secLeft = 6;
@@ -2982,7 +3044,7 @@
         }
         const descEl = document.getElementById('queue-choice-staff-desc');
         if (descEl) {
-            descEl.textContent = `Yakin memproses ${staffName} (NIK: ${capturedStaff.nik})? Pilih tindakan di bawah ini untuk lanjut ke verifikasi PIN / NIK.`;
+            descEl.textContent = `Yakin memproses ${staffName}? Pilih tindakan di bawah ini untuk lanjut ke verifikasi PIN / NIK.`;
         }
         modal.classList.remove('hidden');
     }
@@ -3061,14 +3123,10 @@
                     st.spotShiftOrigin[emptySlot.s][emptySlot.p] = originVal;
                     fx.placedSlot = { s: emptySlot.s, p: emptySlot.p };
                 } else {
-                    // Jika semua slot penuh, pindahkan ke urutan terdepan antrean & tempatkan di slot pertama
-                    const displacedFirst = st.currentSpots[0] && st.currentSpots[0][0] ? st.currentSpots[0][0] : null;
-                    if (displacedFirst && String(displacedFirst.nik).trim() !== targetNik) {
-                        st.activeQueue.unshift(displacedFirst);
-                    }
-                    st.currentSpots[0][0] = capturedStaff;
-                    st.spotShiftOrigin[0][0] = originVal;
-                    fx.placedSlot = { s: 0, p: 0 };
+                    // Semua titik sedang terisi penuh: kembalikan petugas ke antrean terdepan tanpa menggusur petugas yang sudah berdiri di titik
+                    st.activeQueue.unshift(capturedStaff);
+                    fx.errMsg = 'Semua slot titik saat ini sudah terisi penuh. Tunggu salah satu petugas di titik selesai/skip terlebih dahulu.';
+                    return true;
                 }
                 return true;
             }, (committed, fx) => {
@@ -3208,7 +3266,7 @@
                             const staffName = typeof staff === 'object' ? (staff.name || staff.nama || 'Petugas') : staff;
 
                             const marker = L.marker(offsetCoord).addTo(liveStoreMap)
-                                .bindPopup(`<b>Titik ${sIndex + 1} (${["Main Entrance", "CarPark / CP", "HomeGallery / HG"][sIndex]})</b><br>Petugas: ${escapeHtml(staffName)} (NIK: ${escapeHtml(staff.nik)})`);
+                                .bindPopup(`<b>Titik ${sIndex + 1} (${["Main Entrance", "CarPark / CP", "HomeGallery / HG"][sIndex]})</b><br>Petugas: ${escapeHtml(staffName)}`);
                             liveMarkers.push(marker);
                         }
                     });
@@ -4347,7 +4405,6 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
                 <div>
                     <div class="flex items-center gap-2">
                         <span class="text-xs font-extrabold uppercase tracking-wider text-blue-700 bg-blue-100 px-2 py-0.5 rounded-md">${escapeHtml(spotLabel)}</span>
-                        <span class="text-xs font-mono text-slate-500">NIK: ${escapeHtml(sess.staff.nik)}</span>
                     </div>
                     <h4 class="font-bold text-slate-900 text-base mt-1">${escapeHtml(staffName)}</h4>
                     <p class="text-xs font-mono font-bold text-indigo-700 mt-0.5" id="active-item-timer-${escapeHtml(sess.id)}">⏳ Durasi: ${mins}:${secs}</p>
@@ -4776,7 +4833,7 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
 
             const div = document.createElement('div');
             div.className = `flex justify-between items-center p-2.5 rounded-xl cursor-pointer text-xs md:text-sm transition ${isSelected ? 'bg-blue-100 font-bold text-blue-950 border border-blue-200' : 'hover:bg-white bg-white/60 border border-slate-200/60'}`;
-            div.innerHTML = `<span><strong class="font-mono">${escapeHtml(emp.nik)}</strong> - ${escapeHtml(emp.name)}</span> <span class="text-xs font-semibold">${isSelected ? 'Urutan ke-' + (idx+1) : '+ Pilih'}</span>`;
+            div.innerHTML = `<span>${escapeHtml(emp.name)}</span> <span class="text-xs font-semibold">${isSelected ? 'Urutan ke-' + (idx+1) : '+ Pilih'}</span>`;
             div.onclick = () => toggleSelectEmployee(emp);
             container.appendChild(div);
         });
@@ -5116,7 +5173,6 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
                                     <span class="font-bold text-slate-900 text-sm">${escapeHtml(staffName)}</span>
                                     ${shiftTagHtml}
                                 </div>
-                                <span class="text-xs text-slate-500 font-mono block mt-0.5">NIK: ${escapeHtml(staffNik)}</span>
                             </div>
                         </div>
                         <div class="grid grid-cols-2 gap-2 pt-0.5">
@@ -5201,6 +5257,7 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
 
         skipSpotIndex = spotIndex;
         skipStaffIndexInSpot = staffPositionIndex;
+        skipTargetNik = (typeof staff === 'object' && staff.nik) ? String(staff.nik).trim() : null;
         document.getElementById('skip-info-text').innerText = `Titik: ${spotNames[spotIndex] || 'Titik Greeter'} | Petugas: ${staffName}`;
         document.getElementById('skip-reason-category').value = 'Istirahat/Toilet';
         document.getElementById('skip-reason-detail').value = '';
@@ -5212,6 +5269,7 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
         document.getElementById('skip-modal').classList.add('hidden');
         skipSpotIndex = null;
         skipStaffIndexInSpot = null;
+        skipTargetNik = null;
     }
 
     function toggleSkipReasonInput() {
@@ -5232,6 +5290,7 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
             if (skipSpotIndex === null || skipStaffIndexInSpot === null) return;
             const targetS = skipSpotIndex;
             const targetP = skipStaffIndexInSpot;
+            const lockedNik = skipTargetNik;
             const category = document.getElementById('skip-reason-category').value;
             const detail = document.getElementById('skip-reason-detail') ? document.getElementById('skip-reason-detail').value.trim() : '';
 
@@ -5239,7 +5298,7 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
                 showCustomAlert('Wajib Diisi', 'Keterangan wajib diisi untuk kategori skip ini!');
                 return;
             }
-            if (!lockAction(1500, 'confirm_skip_' + targetS + '_' + targetP)) return;
+            if (!lockAction(1500, 'confirm_skip_' + (lockedNik || (targetS + '_' + targetP)))) return;
 
             const spotNames = ["Main Entrance", "CarPark / CP", "HomeGallery / HG"];
             const timeNow = getWibTimeString();
@@ -5252,18 +5311,21 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
                 let foundP = -1;
                 let staff = null;
 
-                if (st.currentSpots[targetS] && st.currentSpots[targetS][targetP]) {
+                const candidateAtSlot = (st.currentSpots[targetS] && st.currentSpots[targetS][targetP]) ? st.currentSpots[targetS][targetP] : null;
+                if (candidateAtSlot && (!lockedNik || String(candidateAtSlot.nik).trim() === lockedNik)) {
                     foundS = targetS;
                     foundP = targetP;
-                    staff = st.currentSpots[targetS][targetP];
-                } else {
+                    staff = candidateAtSlot;
+                } else if (lockedNik) {
+                    // Cari HANYA petugas dengan NIK yang sama jika bergeser slot dalam titik, JANGAN pernah ambil petugas lain
                     for (let s = 0; s < st.currentSpots.length; s++) {
                         if (!Array.isArray(st.currentSpots[s])) continue;
                         for (let p = 0; p < st.currentSpots[s].length; p++) {
-                            if (st.currentSpots[s][p]) {
+                            const sf = st.currentSpots[s][p];
+                            if (sf && String(sf.nik).trim() === lockedNik) {
                                 foundS = s;
                                 foundP = p;
-                                staff = st.currentSpots[s][p];
+                                staff = sf;
                                 break;
                             }
                         }
@@ -5382,7 +5444,7 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
                         addedNiks.add(String(staff.nik));
                         rawItems.push({
                             value: JSON.stringify({ type: 'spot', s, p, nik: staff.nik }),
-                            label: `[Titik ${s+1}] ${staff.name} (${staff.nik})`
+                            label: `[Titik ${s+1}] ${staff.name}`
                         });
                     }
                 });
@@ -5394,7 +5456,7 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
                 addedNiks.add(String(staff.nik));
                 rawItems.push({
                     value: JSON.stringify({ type: 'queue', qIdx, nik: staff.nik }),
-                    label: `[Antrean #${qIdx+1}] ${staff.name} (${staff.nik})`
+                    label: `[Antrean #${qIdx+1}] ${staff.name}`
                 });
             }
         });
@@ -5404,7 +5466,7 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
                 addedNiks.add(String(staff.nik));
                 rawItems.push({
                     value: JSON.stringify({ type: 'shift_morning', nik: staff.nik }),
-                    label: `[Shift Pagi] ${staff.name} (${staff.nik})`
+                    label: `[Shift Pagi] ${staff.name}`
                 });
             }
         });
@@ -5414,7 +5476,7 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
                 addedNiks.add(String(staff.nik));
                 rawItems.push({
                     value: JSON.stringify({ type: 'shift_afternoon', nik: staff.nik }),
-                    label: `[Shift Siang] ${staff.name} (${staff.nik})`
+                    label: `[Shift Siang] ${staff.name}`
                 });
             }
         });
@@ -7651,6 +7713,109 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
             fallbackCopyText(textToCopy);
         }
     }
+    // =========================================================================
+    // KONTROL TULISAN BRIEFING GREETER & PROMO BERJALAN (REAL-TIME FIREBASE)
+    // =========================================================================
+    const DEFAULT_BRIEFING_TEXTS = {
+        greeterText: "Tertib greeter, berikan senyum sapa hangat kepada customer",
+        promoText: "Promo Berjalan Jadikan Senjata"
+    };
+    let currentBriefingTexts = { ...DEFAULT_BRIEFING_TEXTS };
+
+    function applyBriefingTextsToDom(textsObj) {
+        const gText = (textsObj && typeof textsObj.greeterText === 'string' && textsObj.greeterText.trim() !== '')
+            ? textsObj.greeterText.trim()
+            : DEFAULT_BRIEFING_TEXTS.greeterText;
+        const pText = (textsObj && typeof textsObj.promoText === 'string' && textsObj.promoText.trim() !== '')
+            ? textsObj.promoText.trim()
+            : DEFAULT_BRIEFING_TEXTS.promoText;
+
+        currentBriefingTexts = { greeterText: gText, promoText: pText };
+
+        const bannerGreeterEl = document.getElementById('briefing-greeter-banner-text');
+        const bannerPromoEl = document.getElementById('briefing-promo-banner-text');
+        const modalGreeterEl = document.getElementById('briefing-greeter-modal-text');
+        const modalPromoEl = document.getElementById('briefing-promo-modal-text');
+
+        if (bannerGreeterEl) bannerGreeterEl.textContent = gText;
+        if (bannerPromoEl) bannerPromoEl.textContent = pText;
+        if (modalGreeterEl) modalGreeterEl.textContent = gText;
+        if (modalPromoEl) modalPromoEl.textContent = `• ${pText}`;
+    }
+
+    function populateAdminBriefingInputs() {
+        const gInput = document.getElementById('admin-briefing-greeter-input');
+        const pInput = document.getElementById('admin-briefing-promo-input');
+        if (gInput) gInput.value = currentBriefingTexts.greeterText || DEFAULT_BRIEFING_TEXTS.greeterText;
+        if (pInput) pInput.value = currentBriefingTexts.promoText || DEFAULT_BRIEFING_TEXTS.promoText;
+    }
+
+    function saveAdminBriefingTexts() {
+        if (!lockAction(1200, 'save_admin_briefing_texts')) return;
+        const gInput = document.getElementById('admin-briefing-greeter-input');
+        const pInput = document.getElementById('admin-briefing-promo-input');
+        const newGreeter = gInput ? gInput.value.trim() : '';
+        const newPromo = pInput ? pInput.value.trim() : '';
+
+        if (!newGreeter || !newPromo) {
+            showCustomAlert('Perhatian', 'Tulisan briefing greeter maupun promo berjalan tidak boleh kosong.');
+            return;
+        }
+        if (!isFirebaseConnected) {
+            showCustomAlert('Koneksi Terputus', 'Perangkat sedang offline. Periksa jaringan sebelum menyimpan perubahan tulisan.');
+            return;
+        }
+
+        const payload = {
+            greeterText: newGreeter,
+            promoText: newPromo,
+            updatedAt: getServerNowMs()
+        };
+
+        db.ref('briefingTexts').set(payload).then(() => {
+            applyBriefingTextsToDom(payload);
+            showCustomAlert('Berhasil Disimpan', 'Tulisan briefing greeter dan promo berjalan berhasil diperbarui dan disinkronkan ke seluruh perangkat.');
+        }).catch(err => {
+            showCustomAlert('Gagal Menyimpan', `Gagal menyimpan tulisan briefing: ${err.message}`);
+        });
+    }
+
+    function resetAdminBriefingTextsToDefault() {
+        if (!lockAction(1200, 'reset_admin_briefing_texts')) return;
+        if (!isFirebaseConnected) {
+            showCustomAlert('Koneksi Terputus', 'Perangkat sedang offline. Periksa jaringan sebelum mereset tulisan.');
+            return;
+        }
+
+        const payload = {
+            greeterText: DEFAULT_BRIEFING_TEXTS.greeterText,
+            promoText: DEFAULT_BRIEFING_TEXTS.promoText,
+            updatedAt: getServerNowMs()
+        };
+
+        db.ref('briefingTexts').set(payload).then(() => {
+            applyBriefingTextsToDom(payload);
+            populateAdminBriefingInputs();
+            showCustomAlert('Direset ke Default', 'Tulisan briefing greeter dan promo berjalan dikembalikan ke teks bawaan.');
+        }).catch(err => {
+            showCustomAlert('Gagal Reset', `Gagal mereset tulisan briefing: ${err.message}`);
+        });
+    }
+
+    (function initBriefingTextsRealtimeSync() {
+        applyBriefingTextsToDom(DEFAULT_BRIEFING_TEXTS);
+        if (typeof db !== 'undefined' && db && typeof db.ref === 'function') {
+            db.ref('briefingTexts').on('value', (snap) => {
+                const val = snap ? snap.val() : null;
+                applyBriefingTextsToDom(val || DEFAULT_BRIEFING_TEXTS);
+                const stepContent = document.getElementById('master-step-content');
+                if (stepContent && !stepContent.classList.contains('hidden')) {
+                    populateAdminBriefingInputs();
+                }
+            });
+        }
+    })();
+
     </script>
 </body>
 </html>
