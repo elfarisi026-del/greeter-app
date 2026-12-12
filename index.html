@@ -593,7 +593,7 @@
 
     <script>
     // --- VERSI APLIKASI & PENGAMAN ANTI-STALE OVERWRITE (70+ DEVICE GUARD) ---
-    const APP_VERSION = '2026.11.29.4';
+    const APP_VERSION = '2026.11.29.5';
     const actionLockMap = {};
     let isFirebaseConnected = true;
     let syncingStateCount = 0;
@@ -3058,7 +3058,6 @@
         const staffName = typeof capturedStaff === 'object' ? (capturedStaff.name || capturedStaff.nama || 'Petugas') : capturedStaff;
         closeQueueActionChoiceModal();
 
-        // Tempatkan sementara ke slot kosong / urutan depan secara atomik bila belum berada di currentSpots, lalu buka input PIN/NIK petugas
         const targetNik = String(capturedStaff.nik).trim();
         let foundSpot = null;
         for (let s = 0; s < currentSpots.length; s++) {
@@ -3077,69 +3076,133 @@
             return;
         }
 
-        runWithLiveRefresh(() => {
+        // Petugas berasal dari antrean: lanjut ke verifikasi PIN / NIK tanpa memindahkannya ke slot titik atau menaikkan ke antrean atas
+        requestStaffPinFromQueue(chosenAction, capturedStaff);
+    }
+
+    function requestStaffPinFromQueue(action, staff) {
+        try {
+            sanitizeStateForTime();
+            if (isAfternoonCutOffTime()) {
+                showCustomAlert('Waktu Cut-Off', 'Pukul 22.00 WIB telah tercapai.');
+                return;
+            }
+            if (!staff || !staff.nik) {
+                showCustomAlert('Informasi', 'Data petugas pada antrean ini sudah diperbarui. Silakan muat ulang.');
+                updateDisplay();
+                return;
+            }
+            const staffName = typeof staff === 'object' ? (staff.name || staff.nama || 'Petugas') : staff;
+
+            pendingStaffAction = { action, spotIndex: -1, staffPositionIndex: -1, staff, fromQueue: true };
+            document.getElementById('staff-pin-input').value = '';
+            document.getElementById('staff-pin-error').classList.add('hidden');
+            document.getElementById('staff-pin-info').innerText = `Masukkan PIN / NIK petugas ${staffName} untuk konfirmasi (${action === 'mulai' ? 'Buddy' : 'Skip Giliran'}):`;
+            document.getElementById('staff-pin-modal').classList.remove('hidden');
+            setTimeout(() => document.getElementById('staff-pin-input').focus(), 100);
+        } catch (e) {
+            console.error("Error requestStaffPinFromQueue:", e);
+        }
+    }
+
+    function startBuddySessionFromQueue(staffObj) {
+        try {
+            if (!ensureFreshTabBeforeAction()) return;
+            if (!staffObj || !staffObj.nik) {
+                showCustomAlert('Informasi', 'Data petugas sudah kedaluwarsa. Silakan muat ulang.');
+                updateDisplay();
+                return;
+            }
+            const targetNik = String(staffObj.nik).trim();
+            const targetName = typeof staffObj === 'object' ? (staffObj.name || staffObj.nama || 'Petugas') : staffObj;
+            if (!lockAction(1500, 'start_buddy_queue_' + targetNik)) return;
+
             commitAtomicIntent((st, fx) => {
-                const alreadyInSession = toSafeArray(st.activeSessions).some(
-                    sess => sess && sess.staff && String(sess.staff.nik).trim() === targetNik
-                );
-                if (alreadyInSession) {
-                    fx.errMsg = `${staffName} sudah memiliki sesi buddy aktif.`;
+                if (st.activeSessions.some(s => s && s.staff && String(s.staff.nik).trim() === targetNik)) {
+                    fx.errorMsg = `${targetName} sudah memiliki sesi buddy yang sedang aktif.`;
                     return false;
                 }
 
-                // Cek apakah sudah berada di currentSpots versi terbaru
-                for (let s = 0; s < st.currentSpots.length; s++) {
-                    if (!Array.isArray(st.currentSpots[s])) continue;
-                    for (let p = 0; p < st.currentSpots[s].length; p++) {
-                        if (st.currentSpots[s][p] && String(st.currentSpots[s][p].nik).trim() === targetNik) {
-                            fx.placedSlot = { s, p };
-                            return true;
+                let foundStaff = null;
+                const qArr = toSafeArray(st.activeQueue);
+                const qIdx = qArr.findIndex(e => e && String(e.nik).trim() === targetNik);
+                if (qIdx !== -1) {
+                    foundStaff = qArr.splice(qIdx, 1)[0];
+                    st.activeQueue = qArr;
+                }
+
+                if (!foundStaff) {
+                    const pArr = toSafeArray(st.pausedQueue);
+                    const pIdx = pArr.findIndex(it => it && it.staff && String(it.staff.nik).trim() === targetNik);
+                    if (pIdx !== -1) {
+                        foundStaff = pArr.splice(pIdx, 1)[0].staff;
+                        st.pausedQueue = pArr;
+                    }
+                }
+
+                if (!foundStaff) {
+                    for (let s = 0; s < st.currentSpots.length; s++) {
+                        if (!Array.isArray(st.currentSpots[s])) continue;
+                        for (let p = 0; p < st.currentSpots[s].length; p++) {
+                            if (st.currentSpots[s][p] && String(st.currentSpots[s][p].nik).trim() === targetNik) {
+                                foundStaff = st.currentSpots[s][p];
+                                st.currentSpots[s][p] = null;
+                                if (st.spotShiftOrigin[s]) st.spotShiftOrigin[s][p] = null;
+                                break;
+                            }
                         }
+                        if (foundStaff) break;
                     }
                 }
 
-                // Keluarkan dari antrean/paused lama agar tidak duplikat
-                st.activeQueue = toSafeArray(st.activeQueue).filter(e => !(e && String(e.nik).trim() === targetNik));
-                st.pausedQueue = toSafeArray(st.pausedQueue).filter(it => !(it && it.staff && String(it.staff.nik).trim() === targetNik));
-
-                const slots = getOrderedFlowSlots();
-                let emptySlot = null;
-                for (let i = 0; i < slots.length; i++) {
-                    const sl = slots[i];
-                    if (!st.currentSpots[sl.s] || !st.currentSpots[sl.s][sl.p]) {
-                        emptySlot = sl;
-                        break;
-                    }
+                if (!foundStaff) {
+                    foundStaff = { ...staffObj };
                 }
 
-                const morningArr = toSafeArray(st.shiftMorningQueue);
-                const isMorning = morningArr.some(e => e && String(e.nik).trim() === targetNik);
-                const originVal = isMorning ? 'pagi' : 'siang';
+                const newSession = {
+                    id: 'sess_' + getServerNowMs() + '_' + Math.random().toString(36).substring(2, 7),
+                    spotIndex: -1,
+                    spotPositionIndex: -1,
+                    fromQueue: true,
+                    staff: foundStaff,
+                    startTime: getServerNowMs()
+                };
 
-                if (emptySlot) {
-                    if (!Array.isArray(st.currentSpots[emptySlot.s])) st.currentSpots[emptySlot.s] = [];
-                    st.currentSpots[emptySlot.s][emptySlot.p] = capturedStaff;
-                    if (!Array.isArray(st.spotShiftOrigin[emptySlot.s])) st.spotShiftOrigin[emptySlot.s] = [];
-                    st.spotShiftOrigin[emptySlot.s][emptySlot.p] = originVal;
-                    fx.placedSlot = { s: emptySlot.s, p: emptySlot.p };
-                } else {
-                    // Semua titik sedang terisi penuh: kembalikan petugas ke antrean terdepan tanpa menggusur petugas yang sudah berdiri di titik
-                    st.activeQueue.unshift(capturedStaff);
-                    fx.errMsg = 'Semua slot titik saat ini sudah terisi penuh. Tunggu salah satu petugas di titik selesai/skip terlebih dahulu.';
-                    return true;
-                }
+                st.activeSessions.push(newSession);
                 return true;
             }, (committed, fx) => {
-                if (fx && fx.errMsg) {
-                    showCustomAlert('Informasi', fx.errMsg);
+                if (!committed) {
+                    if (fx && fx.errorMsg) showCustomAlert('Informasi', fx.errorMsg);
                     return;
                 }
-                if (committed && fx && fx.placedSlot) {
-                    updateDisplay();
-                    requestStaffPin(chosenAction, fx.placedSlot.s, fx.placedSlot.p);
-                }
+                showCustomAlert('Sesi Dimulai', `Sesi buddy untuk ${targetName} telah dimulai.`);
             });
-        });
+        } catch (e) {
+            console.error("Error startBuddySessionFromQueue:", e);
+        }
+    }
+
+    function openSkipModalFromQueue(staffObj) {
+        sanitizeStateForTime();
+        if (isAfternoonCutOffTime()) {
+            showCustomAlert('Waktu Cut-Off', 'Pukul 22.00 WIB telah tercapai.');
+            return;
+        }
+        if (!staffObj || !staffObj.nik) {
+            showCustomAlert('Informasi', 'Data petugas sudah kedaluwarsa. Silakan muat ulang.');
+            updateDisplay();
+            return;
+        }
+        const staffName = typeof staffObj === 'object' ? (staffObj.name || staffObj.nama || 'Petugas') : staffObj;
+
+        skipSpotIndex = -1;
+        skipStaffIndexInSpot = -1;
+        skipTargetNik = String(staffObj.nik).trim();
+        document.getElementById('skip-info-text').innerText = `Antrean Greeter | Petugas: ${staffName}`;
+        document.getElementById('skip-reason-category').value = 'Istirahat/Toilet';
+        document.getElementById('skip-reason-detail').value = '';
+        toggleSkipReasonInput();
+        document.getElementById('skip-modal').classList.remove('hidden');
     }
 
     function requestStaffPin(action, spotIndex, staffPositionIndex) {
@@ -3180,10 +3243,27 @@
             const enteredPin = document.getElementById('staff-pin-input').value.trim();
             const expectedPin = getEffectiveStaffPin(pendingStaffAction.staff.nik);
             if (enteredPin === expectedPin) {
-                const { action, spotIndex, staffPositionIndex, staff } = pendingStaffAction;
+                const { action, spotIndex, staffPositionIndex, staff, fromQueue } = pendingStaffAction;
                 closeStaffPinModal();
 
                 runWithLiveRefresh(() => {
+                    if (fromQueue || spotIndex === -1) {
+                        const targetNik = String(staff.nik).trim();
+                        const stillInQueue = toSafeArray(activeQueue).some(e => e && String(e.nik).trim() === targetNik)
+                            || toSafeArray(pausedQueue).some(it => it && it.staff && String(it.staff.nik).trim() === targetNik);
+                        if (!stillInQueue) {
+                            showCustomAlert('Informasi', 'Posisi petugas pada antrean baru saja berubah oleh perangkat lain. Silakan cek posisi terbaru.');
+                            updateDisplay();
+                            return;
+                        }
+                        if (action === 'mulai') {
+                            startBuddySessionFromQueue(staff);
+                        } else if (action === 'skip') {
+                            openSkipModalFromQueue(staff);
+                        }
+                        return;
+                    }
+
                     const currentSlotStaff = currentSpots[spotIndex] && currentSpots[spotIndex][staffPositionIndex];
                     if (!currentSlotStaff || String(currentSlotStaff.nik) !== String(staff.nik)) {
                         showCustomAlert('Informasi', 'Posisi petugas baru saja berubah oleh perangkat lain. Silakan cek posisi terbaru.');
@@ -5311,7 +5391,7 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
                 let foundP = -1;
                 let staff = null;
 
-                const candidateAtSlot = (st.currentSpots[targetS] && st.currentSpots[targetS][targetP]) ? st.currentSpots[targetS][targetP] : null;
+                const candidateAtSlot = (targetS >= 0 && targetP >= 0 && st.currentSpots[targetS] && st.currentSpots[targetS][targetP]) ? st.currentSpots[targetS][targetP] : null;
                 if (candidateAtSlot && (!lockedNik || String(candidateAtSlot.nik).trim() === lockedNik)) {
                     foundS = targetS;
                     foundP = targetP;
@@ -5331,6 +5411,24 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
                         }
                         if (foundS !== -1) break;
                     }
+
+                    // Jika skip dipicu dari menu antrean, cari di activeQueue / pausedQueue dan keluarkan dari posisi lamanya
+                    if (!staff) {
+                        const qArr = toSafeArray(st.activeQueue);
+                        const qIdx = qArr.findIndex(e => e && String(e.nik).trim() === lockedNik);
+                        if (qIdx !== -1) {
+                            staff = qArr.splice(qIdx, 1)[0];
+                            st.activeQueue = qArr;
+                        }
+                    }
+                    if (!staff) {
+                        const pArr = toSafeArray(st.pausedQueue);
+                        const pIdx = pArr.findIndex(it => it && it.staff && String(it.staff.nik).trim() === lockedNik);
+                        if (pIdx !== -1) {
+                            staff = pArr.splice(pIdx, 1)[0].staff;
+                            st.pausedQueue = pArr;
+                        }
+                    }
                 }
 
                 if (!staff) {
@@ -5339,8 +5437,10 @@ Perlu dicek ulang: ${importErr.join(', ')}.`
                 }
 
                 const staffName = typeof staff === 'object' ? (staff.name || staff.nama || 'Petugas') : staff;
-                st.currentSpots[foundS][foundP] = null;
-                if (st.spotShiftOrigin[foundS]) st.spotShiftOrigin[foundS][foundP] = null;
+                if (foundS >= 0 && foundP >= 0 && st.currentSpots[foundS]) {
+                    st.currentSpots[foundS][foundP] = null;
+                    if (st.spotShiftOrigin[foundS]) st.spotShiftOrigin[foundS][foundP] = null;
+                }
 
                 let resumeDurationMs = 0;
                 if (category === '1_Jam') resumeDurationMs = 60 * 60 * 1000;
